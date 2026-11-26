@@ -153,6 +153,37 @@ body {
     opacity: 1;
 }
 
+/*
+  TVs fracas (tiers low/medium, ver deviceProfile.ts): cada troca de foco
+  repinta uma sombra desfocada de 40px e anima transform/opacity/box-shadow,
+  o que faz o cursor atrasar em relação ao controle remoto. Sem a transição e
+  sem o blur o foco acende na hora; o anel e a escala continuam iguais.
+*/
+[data-perf="low"] [data-focusable="true"],
+[data-perf="medium"] [data-focusable="true"] {
+    transition: none;
+}
+
+[data-perf="low"] [data-focusable="true"]:focus,
+[data-perf="medium"] [data-focusable="true"]:focus {
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+}
+
+[data-perf="low"] [data-focusable="true"].focus-card:focus,
+[data-perf="medium"] [data-focusable="true"].focus-card:focus {
+    box-shadow: none;
+}
+
+[data-perf="low"] [data-focusable="true"].focus-card:focus .focus-card-target,
+[data-perf="medium"] [data-focusable="true"].focus-card:focus .focus-card-target {
+    box-shadow: 0 0 0 2px var(--bg), 0 0 0 5px var(--focus);
+}
+
+[data-perf="low"] .spotlight-item,
+[data-perf="medium"] .spotlight-item {
+    transition: none;
+}
+
 /* ==========================================================================
    CAIXAS DE PROPORÇÃO — §5.1
    Substituem `aspect-ratio` (Chrome 88) e todo tamanho fixo em px.

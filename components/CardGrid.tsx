@@ -114,7 +114,8 @@ export default function CardGrid({ base, sm, md, lg, xl, gap = 6, children }: Ca
         .join(' ');
 
     return (
-        <div className={`flex flex-wrap ${CONTAINER_OFFSET[gap]}`}>
+        // data-focus-scope lets the TV navigation search this grid before the whole page.
+        <div data-focus-scope="true" className={`flex flex-wrap ${CONTAINER_OFFSET[gap]}`}>
             {React.Children.map(children, (child) =>
                 child === null || child === undefined || typeof child === 'boolean' ? null : (
                     <div className={cellClassName}>{child}</div>

@@ -2,6 +2,12 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useNavigationContext } from '@/app/context/NavigationContext';
 import { isBackKey } from '@/app/lib/platform/keys';
+import {
+    attachFocusGeometry,
+    FOCUS_SCOPE_SELECTOR,
+    getFocusCandidates,
+    type FocusCandidate,
+} from '@/app/lib/platform/focusGeometry';
 
 export const useTvNavigation = () => {
     const router = useRouter();
@@ -76,7 +82,11 @@ export const useTvNavigation = () => {
         };
 
         window.addEventListener('keydown', handleKeyDown);
-        return () => window.removeEventListener('keydown', handleKeyDown);
+        const detachGeometry = attachFocusGeometry();
+        return () => {
+            window.removeEventListener('keydown', handleKeyDown);
+            detachGeometry();
+        };
     }, [router, getActiveBackHandler]);
 };
 
@@ -131,8 +141,31 @@ function handleDirectionalNav(direction: string, isAutoRepeat: boolean) {
     runDirectionalNav(direction);
 }
 
+// Rows and grids resolve almost every key press among their own items, so they
+// are searched first; the whole page is only scanned when the scope has no
+// candidate in that direction (leaving the row, reaching the menu, ...).
+
+// Candidates further than this many viewports along the key's axis are skipped
+// on the first pass. Rows and sections are never that far apart, so the window
+// only trims work; if it finds nothing the search repeats without it.
+const NAV_WINDOW_VIEWPORTS = 3;
+
+const NAV_TIMING_STORAGE_KEY = 'xstream:navTiming';
+
+function isNavTimingEnabled(): boolean {
+    try {
+        return localStorage.getItem(NAV_TIMING_STORAGE_KEY) === '1';
+    } catch {
+        return false;
+    }
+}
+
 function runDirectionalNav(direction: string) {
-    const focusableElements = Array.from(document.querySelectorAll('[data-focusable="true"]')) as HTMLElement[];
+    const timingEnabled = isNavTimingEnabled();
+    const startedAt = timingEnabled ? performance.now() : 0;
+    let scanned = 0;
+    let usedScope = false;
+
     const activeElement = document.activeElement as HTMLElement | null;
 
     // The origin only has to be *somewhere on screen*, not a registered target.
@@ -143,13 +176,55 @@ function runDirectionalNav(direction: string) {
 
     if (!hasOrigin) {
         // Nothing focused yet — start at the first focusable element.
-        if (focusableElements.length > 0) {
-            focusableElements[0].focus();
-        }
+        const first = document.querySelector<HTMLElement>('[data-focusable="true"]');
+        if (first) first.focus();
         return;
     }
 
+    const candidates = getFocusCandidates();
+    scanned = candidates.length;
     const currentRect = activeElement.getBoundingClientRect();
+    let target: HTMLElement | null = null;
+
+    const scope = activeElement.closest(FOCUS_SCOPE_SELECTOR);
+    if (scope) {
+        // Only an aligned hit is trusted: a loose one inside the scope may lose
+        // to something outside it (e.g. the next row), which needs the full scan.
+        const scoped = candidates.filter((candidate) => candidate.scope === scope);
+        target = findBestTarget(scoped, activeElement, currentRect, direction, Infinity).aligned;
+        usedScope = target !== null;
+    }
+
+    if (!target) {
+        const isVertical = direction === 'ArrowUp' || direction === 'ArrowDown';
+        const windowSize = (isVertical ? window.innerHeight : window.innerWidth) * NAV_WINDOW_VIEWPORTS;
+
+        let best = findBestTarget(candidates, activeElement, currentRect, direction, windowSize);
+        if (!best.aligned && !best.loose) {
+            best = findBestTarget(candidates, activeElement, currentRect, direction, Infinity);
+        }
+        target = best.aligned ?? best.loose;
+    }
+
+    if (target) {
+        target.focus();
+    }
+
+    if (timingEnabled) {
+        console.log(
+            `[TVNavigation] ${direction} ${(performance.now() - startedAt).toFixed(1)}ms, ` +
+            `${scanned} candidates, ${usedScope ? 'scope' : 'full scan'}`,
+        );
+    }
+}
+
+function findBestTarget(
+    candidates: FocusCandidate[],
+    activeElement: HTMLElement,
+    currentRect: DOMRect,
+    direction: string,
+    maxPrimaryDistance: number,
+): { aligned: HTMLElement | null; loose: HTMLElement | null } {
     const isVertical = direction === 'ArrowUp' || direction === 'ArrowDown';
 
     // Candidates that share the current element's span on the cross axis are in
@@ -163,14 +238,15 @@ function runDirectionalNav(direction: string) {
     let bestLoose: HTMLElement | null = null;
     let bestLooseDistance = Infinity;
 
-    focusableElements.forEach((el) => {
+    candidates.forEach((candidate) => {
+        const el = candidate.el;
         if (el === activeElement) return;
 
-        const rect = el.getBoundingClientRect();
+        const rect = candidate;
 
         // A hidden element reports a zero rect at the origin, which would make it
         // the nearest thing above and to the left of everything.
-        if (rect.width === 0 && rect.height === 0) return;
+        if (rect.right === rect.left && rect.bottom === rect.top) return;
 
         const threshold = 5; // 5px threshold for overlap/alignment
 
@@ -194,10 +270,12 @@ function runDirectionalNav(direction: string) {
         if (!isValid) return;
 
         const currentCenter = { x: currentRect.left + currentRect.width / 2, y: currentRect.top + currentRect.height / 2 };
-        const candidateCenter = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+        const candidateCenter = { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
 
         const dx = Math.abs(candidateCenter.x - currentCenter.x);
         const dy = Math.abs(candidateCenter.y - currentCenter.y);
+
+        if ((isVertical ? dy : dx) > maxPrimaryDistance) return;
 
         // Primary axis first, cross-axis deviation as a penalty.
         const distance = isVertical ? dy + (dx * 2) : dx + (dy * 2);
@@ -217,11 +295,7 @@ function runDirectionalNav(direction: string) {
         }
     });
 
-    // Only leave the current column/row when nothing in it lies ahead.
     // The cast mirrors the original code: TypeScript narrows both to `never`
     // because it cannot see the assignments made inside the forEach closure.
-    const target = (bestAligned ?? bestLoose) as HTMLElement | null;
-    if (target) {
-        target.focus();
-    }
+    return { aligned: bestAligned as HTMLElement | null, loose: bestLoose as HTMLElement | null };
 }
