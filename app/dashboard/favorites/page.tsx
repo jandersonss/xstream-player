@@ -1,9 +1,11 @@
 'use client';
 
+import { useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { Bookmark, Trash2 } from 'lucide-react';
 import { useFavorites, type FavoriteItem } from '@/app/context/FavoritesContext';
 import { useT } from '@/app/context/I18nContext';
+import { useWatchProgress, type WatchProgress } from '@/app/context/WatchProgressContext';
 import CardGrid from '@/components/CardGrid';
 import SectionHeader from '@/components/ui/SectionHeader';
 import EmptyState from '@/components/ui/EmptyState';
@@ -14,6 +16,15 @@ import Poster from '@/components/ui/Poster';
 
 const SKELETON_COUNT = 6;
 
+// Same cut-off the movie page uses to restart a title instead of resuming it.
+const WATCHED_THRESHOLD = 0.95;
+
+function isWatchedMovie(item: FavoriteItem, progressMap: Record<string, WatchProgress>): boolean {
+    if (item.type !== 'movie') return false;
+    const saved = progressMap[String(item.id)];
+    return Boolean(saved) && saved.duration > 0 && saved.progress / saved.duration >= WATCHED_THRESHOLD;
+}
+
 function buildHref(item: FavoriteItem): string {
     return `/dashboard/watch/${item.type}/${item.id}`;
 }
@@ -23,9 +34,11 @@ interface FavoritesSectionProps {
     items: FavoriteItem[];
     emptyMessage: string;
     onRemove: (item: FavoriteItem) => void;
+    /** Ids of items to flag as watched. */
+    watchedIds?: Set<string>;
 }
 
-function FavoritesSection({ title, items, emptyMessage, onRemove }: FavoritesSectionProps) {
+function FavoritesSection({ title, items, emptyMessage, onRemove, watchedIds }: FavoritesSectionProps) {
     const t = useT();
     return (
         <div className="space-y-3">
@@ -42,6 +55,7 @@ function FavoritesSection({ title, items, emptyMessage, onRemove }: FavoritesSec
                                 image={item.image}
                                 ratio={item.type === 'live' ? 'square' : 'poster'}
                                 rating={item.rating}
+                                badge={watchedIds?.has(String(item.id)) ? { text: t('favorites.watched'), tone: 'ok' } : undefined}
                             />
                             {/* Remove control sits below the poster next to its title,
                                 never overlapping the image — the old hover-only overlay
@@ -66,9 +80,20 @@ export default function FavoritesPage() {
     const router = useRouter();
     const t = useT();
     const { favorites, removeFavorite, isLoaded } = useFavorites();
+    const { progressMap } = useWatchProgress();
 
     const liveItems = favorites.filter((f) => f.type === 'live');
-    const movieItems = favorites.filter((f) => f.type === 'movie');
+    // Watched movies sink to the end of the section (stable: the rest keeps its order).
+    const { movieItems, watchedMovieIds } = useMemo(() => {
+        const movies = favorites.filter((f) => f.type === 'movie');
+        const pending: FavoriteItem[] = [];
+        const watched: FavoriteItem[] = [];
+        movies.forEach((movie) => (isWatchedMovie(movie, progressMap) ? watched : pending).push(movie));
+        return {
+            movieItems: pending.concat(watched),
+            watchedMovieIds: new Set(watched.map((movie) => String(movie.id))),
+        };
+    }, [favorites, progressMap]);
     const seriesItems = favorites.filter((f) => f.type === 'series');
 
     const handleRemove = (item: FavoriteItem) => removeFavorite(item.id, item.type);
@@ -108,6 +133,7 @@ export default function FavoritesPage() {
                         items={movieItems}
                         emptyMessage={t('favorites.noMovies')}
                         onRemove={handleRemove}
+                        watchedIds={watchedMovieIds}
                     />
                     <FavoritesSection
                         title={t('favorites.seriesSection')}
