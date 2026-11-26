@@ -6,6 +6,7 @@ import { useTMDb } from '../context/TMDbContext';
 import { useT } from '../context/I18nContext';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, useMemo, useRef } from 'react';
+import { usePageState } from '@/app/hooks/usePageState';
 import { apiFetch } from '@/app/lib/apiClient';
 import HeroSection from '@/components/HeroSection';
 import HomeShortcuts from '@/components/HomeShortcuts';
@@ -60,14 +61,11 @@ export default function Dashboard() {
     // manual button so carousels stay reachable even when IntersectionObserver
     // is the no-op polyfill from app/polyfills.ts (older WebOS browsers).
     const CAROUSEL_BATCH_SIZE = 3;
-    const [visibleCarouselCount, setVisibleCarouselCount] = useState(CAROUSEL_BATCH_SIZE);
+    // Kept per route so coming back from a title lands on the row the user left.
+    const [visibleCarouselCount, setVisibleCarouselCount] = usePageState('visibleCarousels', CAROUSEL_BATCH_SIZE);
     const carouselSentinelRef = useRef<HTMLDivElement | null>(null);
     const visibleCarousels = carouselData.slice(0, visibleCarouselCount);
     const hasMoreCarousels = visibleCarouselCount < carouselData.length;
-
-    useEffect(() => {
-        setVisibleCarouselCount(CAROUSEL_BATCH_SIZE);
-    }, [carouselData]);
 
     useEffect(() => {
         const sentinel = carouselSentinelRef.current;
@@ -83,7 +81,7 @@ export default function Dashboard() {
         );
         observer.observe(sentinel);
         return () => observer.disconnect();
-    }, [hasMoreCarousels, carouselData.length, visibleCarouselCount]);
+    }, [hasMoreCarousels, carouselData.length, visibleCarouselCount, setVisibleCarouselCount]);
 
     const continueWatching = useMemo(() => {
         return Object.values(progressMap)

@@ -9,6 +9,7 @@ import { toCatalogItems, type CatalogItem } from '@/app/lib/catalogItem';
 import { sortCatalogItems, type SortOption } from '@/app/lib/catalogSort';
 import { useSortPreference } from '@/app/hooks/useSortPreference';
 import { useInfiniteScroll } from '@/app/hooks/useInfiniteScroll';
+import { markBackNavigation } from '@/app/lib/navigationState';
 import { useT } from '@/app/context/I18nContext';
 import CardGrid from '@/components/CardGrid';
 import SectionHeader from '@/components/ui/SectionHeader';
@@ -70,7 +71,7 @@ export default function CatalogListing({ type, categoryId, backHref, fallbackTit
 
     // Must keep a stable reference: useInfiniteScroll resets its page whenever the list identity changes.
     const sortedItems = useMemo(() => sortCatalogItems(items, sort), [items, sort]);
-    const { visibleItems, hasMore, sentinelRef } = useInfiniteScroll(sortedItems);
+    const { visibleItems, hasMore, sentinelRef } = useInfiniteScroll(sortedItems, { stateKey: 'visibleCount' });
 
     const isLive = type === 'live';
     const gap = isLive ? 4 : 6;
@@ -78,7 +79,11 @@ export default function CatalogListing({ type, categoryId, backHref, fallbackTit
     return (
         <div className="p-4 md:p-6 lg:p-10 space-y-6">
             <div className="flex flex-col md:flex-row md:items-center md:justify-between">
-                <Button variant="ghost" icon={ArrowLeft} onClick={() => router.push(backHref)}>
+                <Button variant="ghost" icon={ArrowLeft} onClick={() => {
+                        // A push, not a history pop, so flag it as a return to restore the category list.
+                        markBackNavigation();
+                        router.push(backHref);
+                    }}>
                     {t('common.back')}
                 </Button>
                 <SortControls value={sort} onChange={setSort} options={SORT_OPTIONS_BY_TYPE[type]} />

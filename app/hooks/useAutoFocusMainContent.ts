@@ -1,7 +1,19 @@
 'use client';
 
-import { RefObject, useEffect } from 'react';
+import { RefObject, useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
+import {
+    consumeBackNavigation,
+    findByFocusKey,
+    getFocusKey,
+    getSnapshot,
+    markBackNavigation,
+    saveViewport,
+} from '@/app/lib/navigationState';
+
+// How long a returning page may take to render the item the user left focused
+// (async carousels, search results) before we give up and focus the first one.
+const RESTORE_DEADLINE_MS = 3000;
 
 /**
  * Ao trocar de rota, se o foco atual não estiver dentro do conteúdo (por
@@ -27,15 +39,52 @@ import { usePathname } from 'next/navigation';
  * rota), o hook continua preferindo o item que hoje é o primeiro em ordem
  * DOM, mesmo que isso signifique mover o foco de novo quando algo anterior
  * termina de montar.
+ *
+ * Ao VOLTAR para uma página (Voltar do controle, history.back), o hook
+ * restaura a rolagem e o foco de onde o usuário saiu, no lugar do primeiro
+ * item. O ponto de saída é gravado quando o usuário aciona um item focável
+ * (clique/Enter); o item é reencontrado pelo destino do link e, enquanto o
+ * conteúdo assíncrono não chega, o foco automático fica suspenso.
  */
 export function useAutoFocusMainContent(mainRef: RefObject<HTMLElement | null>) {
     const pathname = usePathname();
+    const pathnameRef = useRef(pathname);
+
+    // Records where the user was at the moment they activated something, which
+    // is the moment they leave the page. Capture phase on window: it must run
+    // before the click navigates and the page unmounts.
+    useEffect(() => {
+        const handleBackPopstate = () => markBackNavigation();
+
+        const handleActivate = (event: Event) => {
+            const main = mainRef.current;
+            const target = event.target;
+            if (!main || !(target instanceof Element) || !main.contains(target)) return;
+
+            const focusable = target.closest<HTMLElement>('[data-focusable="true"]');
+            if (!focusable) return;
+
+            saveViewport(pathnameRef.current, main.scrollTop, getFocusKey(focusable, main));
+        };
+
+        window.addEventListener('popstate', handleBackPopstate);
+        window.addEventListener('click', handleActivate, true);
+        return () => {
+            window.removeEventListener('popstate', handleBackPopstate);
+            window.removeEventListener('click', handleActivate, true);
+        };
+    }, [mainRef]);
 
     useEffect(() => {
+        pathnameRef.current = pathname;
+
         const main = mainRef.current;
         if (!main) return;
 
-        if (main.contains(document.activeElement)) return;
+        const snapshot = consumeBackNavigation() ? getSnapshot(pathname) : undefined;
+        let restoreKey = snapshot?.focusKey ?? null;
+
+        if (!restoreKey && main.contains(document.activeElement)) return;
 
         let autoFocusedElement: HTMLElement | null = null;
         let userTookOver = false;
@@ -46,9 +95,29 @@ export function useAutoFocusMainContent(mainRef: RefObject<HTMLElement | null>) 
         window.addEventListener('keydown', markUserTookOver, { once: true });
         window.addEventListener('pointerdown', markUserTookOver, { once: true });
 
+        const restoreFocus = () => {
+            if (!snapshot || !restoreKey) return;
+
+            const target = findByFocusKey(restoreKey, main);
+            if (!target) return;
+
+            restoreKey = null;
+            main.scrollTop = snapshot.scrollTop;
+            target.focus();
+            autoFocusedElement = target;
+        };
+
         const focusFirst = () => {
             if (userTookOver) return;
             if (main.querySelector('[data-no-autofocus="true"]')) return;
+
+            // Returning to a page: wait for the item the user left, never
+            // steal focus to the first one in the meantime.
+            if (restoreKey) {
+                restoreFocus();
+                return;
+            }
+            if (autoFocusedElement && snapshot) return;
             // A page can mark its primary action (e.g. "Watch") so it wins over
             // whatever comes first in DOM order (usually a "Back" button).
             const first =
@@ -71,9 +140,18 @@ export function useAutoFocusMainContent(mainRef: RefObject<HTMLElement | null>) 
 
         const timeout = setTimeout(() => observer.disconnect(), 5000);
 
+        // The remembered item never showed up (removed, list changed): fall
+        // back to the regular first-item focus.
+        const restoreDeadline = setTimeout(() => {
+            if (!restoreKey) return;
+            restoreKey = null;
+            focusFirst();
+        }, RESTORE_DEADLINE_MS);
+
         return () => {
             observer.disconnect();
             clearTimeout(timeout);
+            clearTimeout(restoreDeadline);
             window.removeEventListener('keydown', markUserTookOver);
             window.removeEventListener('pointerdown', markUserTookOver);
         };

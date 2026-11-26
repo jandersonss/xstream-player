@@ -6,6 +6,7 @@ import { Search, AlertCircle, Loader as LoaderIcon } from 'lucide-react';
 import { useData } from '@/app/context/DataContext';
 import { useT } from '@/app/context/I18nContext';
 import { useInfiniteScroll } from '@/app/hooks/useInfiniteScroll';
+import { usePageState } from '@/app/hooks/usePageState';
 import { getDeviceProfile, type DeviceTier } from '@/app/lib/deviceProfile';
 import { toCatalogItems, type CatalogItem } from '@/app/lib/catalogItem';
 import { inputClassName } from '@/components/ui/Field';
@@ -51,16 +52,18 @@ const BADGE_LABEL_KEY: Record<'live' | 'movie' | 'series', string> = {
  * result grid. Only the debounced, trimmed value is pushed to the parent.
  */
 const SearchInput = memo(function SearchInput({
+    initialValue,
     debounceMs,
     isSearching,
     onCommit,
 }: {
+    initialValue: string;
     debounceMs: number;
     isSearching: boolean;
     onCommit: (value: string) => void;
 }) {
     const t = useT();
-    const [value, setValue] = useState('');
+    const [value, setValue] = useState(initialValue);
 
     useEffect(() => {
         const trimmed = value.trim();
@@ -141,8 +144,11 @@ export default function SearchPage() {
     const t = useT();
     const tuning = useMemo(() => SEARCH_TUNING[getDeviceProfile().tier], []);
 
-    const [query, setQuery] = useState('');
-    const [activeTab, setActiveTab] = useState<SearchCategory>('all');
+    // Restored when coming back from a result, so the search is still there.
+    const [query, setQuery] = usePageState('query', '');
+    const [activeTab, setActiveTab] = usePageState<SearchCategory>('tab', 'all');
+    // Captured once: SearchInput owns the text from then on.
+    const [initialQuery] = useState(query);
     const [results, setResults] = useState<CatalogItem[]>([]);
     const [isSearching, setIsSearching] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -161,7 +167,7 @@ export default function SearchPage() {
         } else {
             setIsSearching(true);
         }
-    }, []);
+    }, [setQuery]);
 
     useEffect(() => {
         if (query.length < MIN_QUERY_LENGTH) return;
@@ -198,6 +204,7 @@ export default function SearchPage() {
     const { visibleItems, hasMore, sentinelRef } = useInfiniteScroll(results, {
         initialBatchSize: tuning.initialBatch,
         loadBatchSize: tuning.loadBatch,
+        stateKey: 'visibleCount',
     });
 
     const showEmptyHint = query.length < MIN_QUERY_LENGTH;
@@ -210,7 +217,7 @@ export default function SearchPage() {
                     <p className="text-ink-2 mt-1 text-sm md:text-base">{t('search.subtitle')}</p>
                 </div>
 
-                <SearchInput debounceMs={tuning.debounceMs} isSearching={isSearching} onCommit={handleCommit} />
+                <SearchInput initialValue={initialQuery} debounceMs={tuning.debounceMs} isSearching={isSearching} onCommit={handleCommit} />
 
                 <div className="flex flex-wrap">
                     {TAB_IDS.map((tab) => {
